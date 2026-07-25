@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="{{ html_lang }}">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{{ login_title }}</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; display: flex;
+      align-items: center; justify-content: center;
+      background: #0d1117; color: #e6edf3;
+      font-family: -apple-system, Segoe UI, "Microsoft JhengHei", Roboto, Helvetica, Arial, sans-serif;
+    }
+    .card {
+      width: 320px; padding: 32px 28px; background: #161b22;
+      border: 1px solid #30363d; border-radius: 12px;
+      box-shadow: 0 10px 40px rgba(0,0,0,.5); position: relative;
+    }
+    h1 { margin: 0 0 4px; font-size: 20px; }
+    p.sub { margin: 0 0 20px; color: #8b949e; font-size: 13px; }
+    label { display: block; font-size: 12px; color: #8b949e; margin-bottom: 6px; }
+    input[type=password] {
+      width: 100%; padding: 10px 12px; font-size: 15px;
+      background: #0d1117; color: #e6edf3;
+      border: 1px solid #30363d; border-radius: 8px; outline: none;
+    }
+    input[type=password]:focus { border-color: #58a6ff; }
+    button {
+      margin-top: 16px; width: 100%; padding: 10px;
+      font-size: 15px; font-weight: 600; cursor: pointer;
+      background: #238636; color: #fff; border: 0; border-radius: 8px;
+    }
+    button:hover { background: #2ea043; }
+    .error {
+      margin-top: 14px; padding: 10px 12px; font-size: 13px;
+      background: #2d1214; border: 1px solid #5c2226;
+      color: #ff7b72; border-radius: 8px;
+    }
+    .error:empty { display: none; }
+    .brand { text-align: center; font-size: 28px; margin-bottom: 10px; }
+    .lang {
+      position: absolute; top: 12px; right: 14px; font-size: 12px;
+      color: #58a6ff; text-decoration: none;
+    }
+    .lang:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <form class="card" method="post" action="/login">
+    <a class="lang" href="/setlang?code={{ other_lang }}&next=/login">{{ lang_switch }}</a>
+    <div class="brand">📡</div>
+    <h1>WebCast</h1>
+    <p class="sub">{{ login_subtitle }}</p>
+    <label for="password">{{ password_label }}</label>
+    <input id="password" name="password" type="password" autofocus
+           autocomplete="current-password" />
+    <button type="submit">{{ sign_in }}</button>
+    <div class="error">{{ error }}</div>
+  </form>
+</body>
+</html>

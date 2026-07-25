@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="{{ html_lang }}">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{{ viewer_title }}</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: #0d1117; color: #e6edf3;
+      font-family: -apple-system, Segoe UI, "Microsoft JhengHei", Roboto, Helvetica, Arial, sans-serif; }
+    #bar {
+      display: flex; gap: 8px; align-items: center;
+      padding: 8px 10px; background: #161b22; border-bottom: 1px solid #30363d;
+    }
+    #bar .dot { width: 10px; height: 10px; border-radius: 50%; background: #f85149; flex: 0 0 auto; }
+    #bar .dot.on { background: #2ea043; }
+    #url {
+      flex: 1 1 auto; padding: 8px 12px; font-size: 14px;
+      background: #0d1117; color: #e6edf3; border: 1px solid #30363d;
+      border-radius: 8px; outline: none;
+    }
+    #url:focus { border-color: #58a6ff; }
+    #bar button, #bar a.btn {
+      padding: 8px 14px; font-size: 14px; font-weight: 600; cursor: pointer;
+      background: #21262d; color: #e6edf3; border: 1px solid #30363d;
+      border-radius: 8px; text-decoration: none; display: inline-block;
+    }
+    #bar button:hover, #bar a.btn:hover { background: #30363d; }
+    #go { background: #238636; border-color: #238636; }
+    #go:hover { background: #2ea043; }
+    #reboot { background: #6e1420; border-color: #8b1a1a; color: #ffdcdc; }
+    #reboot:hover { background: #a12833; }
+    #reboot:disabled { opacity: .5; cursor: default; }
+    #stage {
+      position: absolute; top: 49px; left: 0; right: 0; bottom: 0;
+      display: flex; align-items: center; justify-content: center;
+      background: #010409; overflow: hidden;
+    }
+    #screen { max-width: 100%; max-height: 100%; background: #000;
+      cursor: default; image-rendering: auto; }
+    #status {
+      position: absolute; left: 50%; top: 60%; transform: translateX(-50%);
+      color: #8b949e; font-size: 14px; pointer-events: none; text-align: center;
+    }
+    #status.hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div id="bar">
+    <span id="conn" class="dot" title="connection"></span>
+    <input id="url" type="text" placeholder="{{ url_placeholder }}"
+           spellcheck="false" autocomplete="off" />
+    <button id="go">{{ go }}</button>
+    <button id="sound" style="display:none">{{ sound_enable }}</button>
+    <button id="reboot" style="display:none">{{ reboot }}</button>
+    <a class="btn" href="/setlang?code={{ other_lang }}&next=/">{{ lang_switch }}</a>
+    <button id="logout">{{ logout }}</button>
+  </div>
+  <div id="stage">
+    <canvas id="screen" width="1280" height="800" tabindex="0"></canvas>
+    <div id="status">{{ connecting }}</div>
+  </div>
+
+  <script>
+  // Localized strings injected by the server.
+  const I18N = {
+    connecting: "{{ connecting }}",
+    disconnected_reconnecting: "{{ disconnected_reconnecting }}",
+    disconnected: "{{ disconnected }}",
+    sound_enable: "{{ sound_enable }}",
+    sound_disable: "{{ sound_disable }}",
+    reboot_confirm: "{{ reboot_confirm }}",
+    reboot_failed: "{{ reboot_failed }}",
+    reboot_sent: "{{ reboot_sent }}"
+  };
+  const AUDIO_AVAILABLE = "{{ audio_available }}" === "1";
+  const REBOOT_ALLOWED = "{{ allow_reboot }}" === "1";
+
+  (function () {
+    const canvas = document.getElementById('screen');
+    const ctx = canvas.getContext('2d');
+    const urlInput = document.getElementById('url');
+    const goBtn = document.getElementById('go');
+    const logoutBtn = document.getElementById('logout');
+    const connDot = document.getElementById('conn');
+    const statusEl = document.getElementById('status');
+
+    let ws = null;
+    let viewportW = 1280, viewportH = 800;
+    let reconnectTimer = null;
+    let manualClose = false;
+
+    const img = new Image();
+    let pendingSrc = null, drawing = false;
+    function drawFrame(b64) {
+      pendingSrc = 'data:image/jpeg;base64,' + b64;
+      if (!drawing) pump();
+    }
+    function pump() {
+      if (pendingSrc === null) { drawing = false; return; }
+      drawing = true;
+      const src = pendingSrc; pendingSrc = null;
+      img.onload = function () {
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        pump();
+      };
+      img.onerror = function () { pump(); };
+      img.src = src;
+    }
+
+    function setStatus(text) {
+      if (text) { statusEl.textContent = text; statusEl.classList.remove('hidden'); }
+      else { statusEl.classList.add('hidden'); }
+    }
+    function setConnected(on) { connDot.classList.toggle('on', !!on); }
+
+    function wsUrl() {
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      return proto + '//' + location.host + '/stream';
+    }
+
+    function connect() {
+      manualClose = false;
+      setStatus(I18N.connecting);
+      ws = new WebSocket(wsUrl());
+      ws.onopen = function () { setConnected(true); setStatus(''); canvas.focus(); };
+      ws.onmessage = function (ev) {
+        let msg;
+        try { msg = JSON.parse(ev.data); } catch (e) { return; }
+        if (msg.type === 'frame') {
+          if (msg.w) viewportW = msg.w;
+          if (msg.h) viewportH = msg.h;
+          if (canvas.width !== viewportW || canvas.height !== viewportH) {
+            canvas.width = viewportW; canvas.height = viewportH;
+          }
+          drawFrame(msg.data);
+        } else if (msg.type === 'hello') {
+          viewportW = msg.w || viewportW; viewportH = msg.h || viewportH;
+          canvas.width = viewportW; canvas.height = viewportH;
+        } else if (msg.type === 'busy') {
+          manualClose = true; setConnected(false);
+          setStatus(msg.message || '');
+        } else if (msg.type === 'kicked') {
+          manualClose = true; setConnected(false);
+          setStatus(msg.message || I18N.disconnected);
+        } else if (msg.type === 'error') {
+          setStatus(msg.message || 'Error'); setTimeout(function(){ setStatus(''); }, 2500);
+        }
+      };
+      ws.onclose = function () {
+        setConnected(false);
+        if (manualClose) return;
+        setStatus(I18N.disconnected_reconnecting);
+        scheduleReconnect();
+      };
+      ws.onerror = function () { try { ws.close(); } catch (e) {} };
+    }
+
+    function scheduleReconnect() {
+      if (reconnectTimer) return;
+      reconnectTimer = setTimeout(function () {
+        reconnectTimer = null;
+        connect();
+      }, 1500);
+    }
+
+    function send(obj) {
+      if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
+    }
+
+    function canvasPoint(e) {
+      const r = canvas.getBoundingClientRect();
+      const x = (e.clientX - r.left) * (canvas.width / r.width);
+      const y = (e.clientY - r.top) * (canvas.height / r.height);
+      return { x: x, y: y };
+    }
+
+    let buttonsMask = 0;
+    function buttonName(btn) {
+      return btn === 0 ? 'left' : btn === 1 ? 'middle' : btn === 2 ? 'right' : 'none';
+    }
+    canvas.addEventListener('mousemove', function (e) {
+      const p = canvasPoint(e);
+      send({ type: 'mouse', action: 'move', x: p.x, y: p.y,
+             cw: canvas.width, ch: canvas.height, buttons: buttonsMask });
+    });
+    canvas.addEventListener('mousedown', function (e) {
+      canvas.focus();
+      buttonsMask |= (1 << e.button);
+      const p = canvasPoint(e);
+      send({ type: 'mouse', action: 'down', x: p.x, y: p.y,
+             cw: canvas.width, ch: canvas.height,
+             button: buttonName(e.button), clickCount: 1, buttons: buttonsMask });
+      e.preventDefault();
+    });
+    window.addEventListener('mouseup', function (e) {
+      buttonsMask &= ~(1 << e.button);
+      const p = canvasPoint(e);
+      send({ type: 'mouse', action: 'up', x: p.x, y: p.y,
+             cw: canvas.width, ch: canvas.height,
+             button: buttonName(e.button), clickCount: 1, buttons: buttonsMask });
+    });
+    canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+
+    canvas.addEventListener('wheel', function (e) {
+      const p = canvasPoint(e);
+      send({ type: 'wheel', x: p.x, y: p.y, cw: canvas.width, ch: canvas.height,
+             deltaX: e.deltaX, deltaY: e.deltaY });
+      e.preventDefault();
+    }, { passive: false });
+
+    function modifiers(e) {
+      let m = 0;
+      if (e.altKey) m |= 1;
+      if (e.ctrlKey) m |= 2;
+      if (e.metaKey) m |= 4;
+      if (e.shiftKey) m |= 8;
+      return m;
+    }
+    function isPrintable(e) {
+      return e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey;
+    }
+    canvas.addEventListener('keydown', function (e) {
+      send({ type: 'key', action: 'down', key: e.key, code: e.code,
+             keyCode: e.keyCode, modifiers: modifiers(e),
+             text: isPrintable(e) ? e.key : '' });
+      if (e.key === 'Tab' || e.key === ' ' || e.key.startsWith('Arrow') ||
+          e.key === 'Backspace' || e.ctrlKey) {
+        e.preventDefault();
+      }
+    });
+    canvas.addEventListener('keyup', function (e) {
+      send({ type: 'key', action: 'up', key: e.key, code: e.code,
+             keyCode: e.keyCode, modifiers: modifiers(e) });
+    });
+    canvas.addEventListener('paste', function (e) {
+      const text = (e.clipboardData || window.clipboardData).getData('text');
+      if (text) send({ type: 'text', text: text });
+      e.preventDefault();
+    });
+
+    function navigate() {
+      const v = urlInput.value.trim();
+      if (!v) return;
+      send({ type: 'navigate', url: v });
+      canvas.focus();
+    }
+    goBtn.addEventListener('click', navigate);
+    urlInput.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { navigate(); }
+    });
+
+    logoutBtn.addEventListener('click', function () {
+      manualClose = true;
+      if (ws) try { ws.close(); } catch (e) {}
+      fetch('/logout', { method: 'POST' }).finally(function () {
+        location.href = '/login';
+      });
+    });
+
+    window.addEventListener('resize', function () {
+      send({ type: 'resize', w: window.innerWidth, h: window.innerHeight });
+    });
+
+    // ---- Optional audio (WASAPI loopback → Web Audio) --------------------
+    const soundBtn = document.getElementById('sound');
+    let audioWs = null, audioCtx = null, audioFmt = null, nextTime = 0, soundOn = false;
+
+    function audioUrl() {
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      return proto + '//' + location.host + '/audio';
+    }
+    function playChunk(buf) {
+      if (!audioFmt || !audioCtx) return;
+      const ch = audioFmt.channels, rate = audioFmt.sampleRate;
+      const frames = (buf.byteLength >> 1) / ch;
+      if (frames <= 0) return;
+      const view = new DataView(buf);
+      const ab = audioCtx.createBuffer(ch, frames, rate);
+      for (let c = 0; c < ch; c++) {
+        const out = ab.getChannelData(c);
+        for (let i = 0; i < frames; i++) {
+          out[i] = view.getInt16((i * ch + c) * 2, true) / 32768;
+        }
+      }
+      const src = audioCtx.createBufferSource();
+      src.buffer = ab; src.connect(audioCtx.destination);
+      const now = audioCtx.currentTime;
+      // ~120ms jitter buffer; re-prime if we've fallen behind (underrun).
+      if (nextTime < now + 0.02) nextTime = now + 0.12;
+      src.start(nextTime);
+      nextTime += ab.duration;
+    }
+    function enableSound() {
+      if (soundOn) return;
+      soundOn = true;
+      soundBtn.textContent = I18N.sound_disable;
+      // Must be created/resumed inside the click gesture for autoplay policy.
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      audioCtx.resume();
+      audioFmt = null; nextTime = 0;
+      audioWs = new WebSocket(audioUrl());
+      audioWs.binaryType = 'arraybuffer';
+      audioWs.onmessage = function (ev) {
+        if (typeof ev.data === 'string') {
+          try { audioFmt = JSON.parse(ev.data); } catch (e) {}
+        } else {
+          playChunk(ev.data);
+        }
+      };
+      audioWs.onclose = function () { if (soundOn) disableSound(); };
+      audioWs.onerror = function () { try { audioWs.close(); } catch (e) {} };
+    }
+    function disableSound() {
+      soundOn = false;
+      soundBtn.textContent = I18N.sound_enable;
+      if (audioWs) { try { audioWs.close(); } catch (e) {} audioWs = null; }
+      audioFmt = null;
+    }
+    if (AUDIO_AVAILABLE) {
+      soundBtn.style.display = '';
+      soundBtn.addEventListener('click', function () {
+        soundOn ? disableSound() : enableSound();
+        canvas.focus();
+      });
+    }
+
+    // ---- Remote reboot --------------------------------------------------
+    const rebootBtn = document.getElementById('reboot');
+    if (REBOOT_ALLOWED) {
+      rebootBtn.style.display = '';
+      rebootBtn.addEventListener('click', function () {
+        if (!window.confirm(I18N.reboot_confirm)) return;
+        rebootBtn.disabled = true;
+        fetch('/reboot', { method: 'POST' }).then(function (r) {
+          if (r.ok) { setStatus(I18N.reboot_sent); }
+          else { setStatus(I18N.reboot_failed); rebootBtn.disabled = false; }
+        }).catch(function () {
+          setStatus(I18N.reboot_failed); rebootBtn.disabled = false;
+        });
+      });
+    }
+
+    connect();
+  })();
+  </script>
+</body>
+</html>
